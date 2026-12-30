@@ -203,7 +203,6 @@
   const asset = params.get("asset");
 
   let socket = null;
-  let serverTelemetryActive = false;
   let isReady = false;
   let raceStarted = false;
 
@@ -303,7 +302,6 @@
           raceStarted = true;
           syncLobbyButtons();
         } else if (msg.type === "telemetry") {
-          serverTelemetryActive = true;
           window.ControllerHUD.setTelemetry({
             speed: msg.speed,
             lap: msg.lap,

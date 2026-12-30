@@ -3,7 +3,6 @@ import asyncio
 import json
 import math
 import os
-import socket
 import sys
 import threading
 import time
@@ -21,7 +20,6 @@ WINDOW_HEIGHT = 768
 FPS = 60
 
 CAR_SIZE = (22, 44)
-START_POS = (106.0, 270.0)
 START_ANGLE = 0.0
 GRID_POSITIONS = [
     (90.0, 260.0),
@@ -38,12 +36,12 @@ CAR_ASSETS = [
 BACKEND_HTTP = "https://racing-challenge.onrender.com"
 BACKEND_WS = "wss://racing-challenge.onrender.com"
 
-MAX_SPEED = 150.0
+MAX_SPEED = 200.0
 MAX_REVERSE_SPEED = -400.0
 ACCELERATION = 200.0
 BRAKE_DECEL = 300.0
 FRICTION = 250.0
-TURN_SPEED = 100.0
+TURN_SPEED = 80.0
 BOUNCE_FACTOR = 0.30
 BORDER_OUTSET = 3
 BORDER_THICKNESS = 8
@@ -199,15 +197,6 @@ class Car:
 
     def draw(self, surface: pygame.Surface) -> None:
         surface.blit(self.image, self.rect)
-
-
-def get_local_ip() -> str:
-    try:
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-            s.connect(("8.8.8.8", 80))
-            return s.getsockname()[0]
-    except OSError:
-        return "127.0.0.1"
 
 
 def create_or_fetch_room(requested_id: str = "") -> str:
@@ -396,7 +385,6 @@ def main() -> None:
 
     reset_race(keep_lobby=room_id is not None)
 
-    local_ip = get_local_ip()
     show_border = False
     running = True
     last_telemetry_sent = 0.0
@@ -507,7 +495,7 @@ def main() -> None:
             p1_lap = f"FINISHED #{p1_st['rank']}" if p1_st["finished"] else f"LAP {p1_st['lap']}/{TOTAL_LAPS}"
             hud_text = (
                 f"ROOM: {room_id} ({conn_label})  |  PLAYERS: {len(players)}/4  |  "
-                f"JOIN: http://{local_ip}:8000  |  {p1_lap}  |  Speed: {abs(int(cars[0].speed))}"
+                f"JOIN: {BACKEND_HTTP}  |  {p1_lap}  |  Speed: {abs(int(cars[0].speed))}"
             )
         else:
             p1_st = lap_state[1]
@@ -531,7 +519,7 @@ def main() -> None:
             b1 = title_font.render(f"ROOM ID: {room_id}", True, (255, 255, 255))
             screen.blit(b1, (banner.centerx - b1.get_width() // 2, banner.top + 14))
 
-            b2 = font.render(f"Join at http://{local_ip}:8000  (3 Laps)", True, (185, 210, 235))
+            b2 = font.render(f"Join at {BACKEND_HTTP}  (3 Laps)", True, (185, 210, 235))
             screen.blit(b2, (banner.centerx - b2.get_width() // 2, banner.top + 48))
 
             ready_parts = []
