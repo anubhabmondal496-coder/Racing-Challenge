@@ -160,22 +160,24 @@ body {
 .lobby-actions {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  margin-top: 4px;
+  gap: 10px;
+  margin-top: 6px;
 }
 
 .ready-btn,
 .start-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 5px 10px;
+  justify-content: center;
+  gap: 6px;
+  min-height: 38px;
+  padding: 9px 16px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  background: rgba(255, 255, 255, 0.08);
+  border: 1.5px solid rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.1);
   color: #e2e8f0;
   font-family: "Inter", sans-serif;
-  font-size: clamp(0.66rem, 1.1vw, 0.78rem);
+  font-size: clamp(0.78rem, 1.35vw, 0.95rem);
   font-weight: 700;
   letter-spacing: 0.04em;
   cursor: pointer;
@@ -205,8 +207,8 @@ body {
 }
 
 .check-icon {
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   color: currentColor;
 }
 
@@ -262,8 +264,8 @@ body {
 }
 
 .steer-btn {
-  width: clamp(92px, 17vw, 170px);
-  height: clamp(92px, 17vw, 170px);
+  width: clamp(106px, 19.5vw, 196px);
+  height: clamp(106px, 19.5vw, 196px);
   border-radius: 50%;
   border: 2.5px solid var(--steer-ring);
   background: transparent;
@@ -279,10 +281,8 @@ body {
   width: 100%;
   height: 100%;
   border-radius: 50%;
-  background: var(--steer-bg);
+  background: rgba(210, 214, 220, 0.72);
   border: 2px solid rgba(255, 255, 255, 0.6);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
   display: grid;
   place-items: center;
   color: #2c3036;
@@ -331,11 +331,11 @@ body {
 }
 
 .brake-pedal {
-  width: clamp(106px, 16vw, 175px);
+  width: clamp(120px, 18.5vw, 200px);
 }
 
 .gas-pedal {
-  width: clamp(72px, 10.5vw, 118px);
+  width: clamp(84px, 12.2vw, 136px);
 }
 
 .pedal-svg {
