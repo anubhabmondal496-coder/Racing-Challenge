@@ -38,13 +38,13 @@ CAR_ASSETS = [
 BACKEND_HTTP = "https://racing-challenge.onrender.com"
 BACKEND_WS = "wss://racing-challenge.onrender.com"
 
-MAX_SPEED = 200.0
-MAX_REVERSE_SPEED = -750.0
+MAX_SPEED = 150.0
+MAX_REVERSE_SPEED = -400.0
 ACCELERATION = 200.0
 BRAKE_DECEL = 300.0
-FRICTION = 200.0
-TURN_SPEED = 200.0
-BOUNCE_FACTOR = 0.35
+FRICTION = 250.0
+TURN_SPEED = 100.0
+BOUNCE_FACTOR = 0.30
 BORDER_OUTSET = 3
 BORDER_THICKNESS = 8
 
@@ -103,6 +103,10 @@ class Car:
         self.image = self.base_image
         self.rect = self.image.get_rect(center=(round(self.x), round(self.y)))
         self.mask = pygame.mask.from_surface(self.image)
+        self._rot_cache: dict[int, tuple[pygame.Surface, pygame.mask.Mask]] = {
+            0: (self.image, self.mask)
+        }
+        self._cached_deg: int = 0
 
     def reset(self) -> None:
         self.x, self.y = self.start_pos
@@ -112,9 +116,16 @@ class Car:
         self._update_sprite()
 
     def _update_sprite(self) -> None:
-        self.image = pygame.transform.rotate(self.base_image, self.angle)
+        deg = int(round(self.angle)) % 360
+        if deg != self._cached_deg:
+            cached = self._rot_cache.get(deg)
+            if cached is None:
+                img = pygame.transform.rotate(self.base_image, deg)
+                cached = (img, pygame.mask.from_surface(img))
+                self._rot_cache[deg] = cached
+            self.image, self.mask = cached
+            self._cached_deg = deg
         self.rect = self.image.get_rect(center=(round(self.x), round(self.y)))
-        self.mask = pygame.mask.from_surface(self.image)
 
     def _overlaps(self, border_mask: pygame.mask.Mask) -> bool:
         offset = (self.rect.left, self.rect.top)
@@ -234,6 +245,7 @@ class RoomHostClient:
             for slot in range(1, 5)
         }
         self._telemetry_payload: Optional[dict[str, Any]] = None
+        self.race_started = False
         self._stop_event = threading.Event()
         self._thread = threading.Thread(target=self._run_loop, daemon=True)
         self._thread.start()
@@ -260,7 +272,7 @@ class RoomHostClient:
         uri = f"{BACKEND_WS}/ws/host/{self.room_id}"
         while not self._stop_event.is_set():
             try:
-                async with websockets.connect(uri) as ws:
+                async with websockets.connect(uri, compression=None) as ws:
                     with self.lock:
                         self.connected = True
                         self.error = None
@@ -283,9 +295,17 @@ class RoomHostClient:
                             with self.lock:
                                 if mtype == "room_state":
                                     self.players = {p["slot"]: p for p in msg.get("players", [])}
+                                    if msg.get("race_started"):
+                                        self.race_started = True
                                 elif mtype in ("player_joined", "player_connected"):
                                     p = msg["player"]
                                     self.players[p["slot"]] = p
+                                elif mtype == "player_ready":
+                                    slot = msg.get("slot")
+                                    if slot in self.players:
+                                        self.players[slot]["ready"] = bool(msg.get("ready", False))
+                                elif mtype == "start_race":
+                                    self.race_started = True
                                 elif mtype == "player_left":
                                     slot = msg.get("slot")
                                     self.players.pop(slot, None)
@@ -316,70 +336,18 @@ class RoomHostClient:
                 await asyncio.sleep(1.5)
 
 
-def prompt_room_id(screen: pygame.Surface, font: pygame.font.Font, title_font: pygame.font.Font) -> Optional[str]:
-    """Interactive Room ID setup overlay. Returns room_id or None for offline solo play."""
-    typed = ""
-    error_msg = ""
-    clock = pygame.time.Clock()
-
-    while True:
-        clock.tick(30)
-        for event in pygame.event.get():
-            if event.type == pygame.QUIT:
-                pygame.quit()
-                sys.exit()
-            elif event.type == pygame.KEYDOWN:
-                if event.key == pygame.K_ESCAPE:
-                    pygame.quit()
-                    sys.exit()
-                elif event.key == pygame.K_TAB:
-                    return None
-                elif event.key == pygame.K_BACKSPACE:
-                    typed = typed[:-1]
-                    error_msg = ""
-                elif event.key == pygame.K_RETURN:
-                    try:
-                        return create_or_fetch_room(typed)
-                    except Exception as exc:
-                        error_msg = f"Backend error (port 8000): {exc}"
-                else:
-                    ch = event.unicode.upper()
-                    if (ch.isalnum() or ch in "-_") and len(typed) < 16:
-                        typed += ch
-                        error_msg = ""
-
-        screen.fill((12, 18, 28))
-        card = pygame.Rect(WINDOW_WIDTH // 2 - 300, WINDOW_HEIGHT // 2 - 150, 600, 300)
-        pygame.draw.rect(screen, (22, 31, 46), card, border_radius=16)
-        pygame.draw.rect(screen, (255, 70, 85), card, width=2, border_radius=16)
-
-        t1 = title_font.render("CREATE / JOIN 4-PLAYER ROOM", True, (255, 255, 255))
-        screen.blit(t1, (card.centerx - t1.get_width() // 2, card.top + 28))
-
-        t2 = font.render("Type a custom Room ID or leave blank for a random ID:", True, (185, 198, 215))
-        screen.blit(t2, (card.centerx - t2.get_width() // 2, card.top + 82))
-
-        box = pygame.Rect(card.centerx - 180, card.top + 118, 360, 48)
-        pygame.draw.rect(screen, (10, 14, 22), box, border_radius=10)
-        pygame.draw.rect(screen, (120, 140, 170), box, width=2, border_radius=10)
-        display_txt = typed if typed else "AUTO (PRESS ENTER)"
-        txt_color = (255, 255, 255) if typed else (120, 135, 155)
-        t3 = title_font.render(display_txt, True, txt_color)
-        screen.blit(t3, (box.centerx - t3.get_width() // 2, box.centery - t3.get_height() // 2))
-
-        t4 = font.render("ENTER: Start Room (port 8000)   |   TAB: Offline Solo", True, (165, 220, 175))
-        screen.blit(t4, (card.centerx - t4.get_width() // 2, card.top + 195))
-
-        if error_msg:
-            t5 = font.render(error_msg[:68], True, (255, 110, 120))
-            screen.blit(t5, (card.centerx - t5.get_width() // 2, card.top + 240))
-
-        pygame.display.flip()
+TOTAL_LAPS = 3
+FINISH_LINE_RECT = pygame.Rect(60, 215, 115, 25)
+CHECKPOINTS = [
+    pygame.Rect(730, 30, 40, 90),
+    pygame.Rect(1080, 560, 120, 40),
+    pygame.Rect(620, 620, 40, 100),
+]
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Racing Game (4-Player Room Host)")
-    parser.add_argument("--room", type=str, default=None, help="Room ID to create/host on port 8000")
+    parser = argparse.ArgumentParser(description="Racing Game (4-Player)")
+    parser.add_argument("--room", type=str, default=None, help="Optional custom Room ID")
     parser.add_argument("--offline", action="store_true", help="Run in offline solo mode")
     args = parser.parse_args()
 
@@ -388,17 +356,16 @@ def main() -> None:
     pygame.display.set_caption("Racing Game - 4 Player Rooms")
     clock = pygame.time.Clock()
     font = pygame.font.SysFont("consolas", 16)
-    title_font = pygame.font.SysFont("consolas", 22, bold=True)
+    title_font = pygame.font.SysFont("consolas", 24, bold=True)
 
     room_client: Optional[RoomHostClient] = None
     room_id: Optional[str] = None
     if not args.offline:
-        if args.room:
-            room_id = create_or_fetch_room(args.room)
-        else:
-            room_id = prompt_room_id(screen, font, title_font)
-        if room_id:
+        try:
+            room_id = create_or_fetch_room(args.room or "")
             room_client = RoomHostClient(room_id)
+        except Exception:
+            room_id = None
 
     background = load_scaled_image("background.png", (WINDOW_WIDTH, WINDOW_HEIGHT))
     track = load_scaled_image("track.png", (WINDOW_WIDTH, WINDOW_HEIGHT))
@@ -408,6 +375,26 @@ def main() -> None:
         Car(load_scaled_image(CAR_ASSETS[i], CAR_SIZE), GRID_POSITIONS[i], START_ANGLE)
         for i in range(4)
     ]
+
+    # 3-lap race state per slot (1..4)
+    race_started = room_id is None
+    lap_state: dict[int, dict[str, Any]] = {}
+    finish_order: list[int] = []
+
+    def reset_race(keep_lobby: bool = False) -> None:
+        nonlocal race_started, finish_order
+        for c in cars:
+            c.reset()
+        finish_order = []
+        for s in range(1, 5):
+            lap_state[s] = {"lap": 1, "checkpoint": 0, "finished": False, "rank": None}
+        if keep_lobby and room_client:
+            room_client.race_started = False
+            race_started = False
+        else:
+            race_started = True if room_id is None else race_started
+
+    reset_race(keep_lobby=room_id is not None)
 
     local_ip = get_local_ip()
     show_border = False
@@ -423,68 +410,151 @@ def main() -> None:
             elif event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_ESCAPE:
                     running = False
+                elif event.key == pygame.K_SPACE and not race_started:
+                    race_started = True
+                    if room_client:
+                        room_client.race_started = True
                 elif event.key == pygame.K_r:
-                    for c in cars:
-                        c.reset()
+                    reset_race(keep_lobby=False)
                 elif event.key == pygame.K_b:
                     show_border = not show_border
 
         keys = pygame.key.get_pressed()
         players = room_client.get_players_snapshot() if room_client else {}
+        if room_client and room_client.race_started and not race_started:
+            race_started = True
 
-        for idx, car in enumerate(cars):
-            slot = idx + 1
-            if slot == 1:
-                remote = room_client.get_controls(1) if room_client else {}
-                controls = {
-                    "gas": bool(keys[pygame.K_w] or remote.get("gas")),
-                    "brake": bool(keys[pygame.K_s] or remote.get("brake")),
-                    "left": bool(keys[pygame.K_a] or remote.get("left")),
-                    "right": bool(keys[pygame.K_d] or remote.get("right")),
-                }
+        active_slots = [1] + [s for s in sorted(players.keys()) if s != 1]
+
+        if race_started:
+            for idx, car in enumerate(cars):
+                slot = idx + 1
+                if slot not in active_slots:
+                    continue
+                if lap_state[slot]["finished"]:
+                    car.speed = 0.0
+                    continue
+
+                if slot == 1:
+                    remote = room_client.get_controls(1) if room_client else {}
+                    controls = {
+                        "gas": bool(keys[pygame.K_w] or remote.get("gas")),
+                        "brake": bool(keys[pygame.K_s] or remote.get("brake")),
+                        "left": bool(keys[pygame.K_a] or remote.get("left")),
+                        "right": bool(keys[pygame.K_d] or remote.get("right")),
+                    }
+                else:
+                    controls = room_client.get_controls(slot) if room_client else {}
+
                 car.update(dt, controls, border_mask)
-            elif slot in players:
-                controls = room_client.get_controls(slot) if room_client else {}
-                car.update(dt, controls, border_mask)
+
+                # Update 3-lap checkpoint progress
+                st = lap_state[slot]
+                cp = st["checkpoint"]
+                if cp < len(CHECKPOINTS):
+                    if car.rect.colliderect(CHECKPOINTS[cp]):
+                        st["checkpoint"] = cp + 1
+                elif car.rect.colliderect(FINISH_LINE_RECT):
+                    if st["lap"] < TOTAL_LAPS:
+                        st["lap"] += 1
+                        st["checkpoint"] = 0
+                    else:
+                        st["finished"] = True
+                        finish_order.append(slot)
+                        st["rank"] = len(finish_order)
+
+        # Compute live standings across active cars
+        standings = sorted(
+            active_slots,
+            key=lambda s: (
+                0 if lap_state[s]["finished"] else 1,
+                lap_state[s]["rank"] or 99,
+                -lap_state[s]["lap"],
+                -lap_state[s]["checkpoint"],
+                s,
+            ),
+        )
+        pos_map = {s: idx + 1 for idx, s in enumerate(standings)}
+        total_active = len(active_slots)
 
         now = time.monotonic()
-        if room_client and room_client.connected and now - last_telemetry_sent >= 0.066:
+        if room_client and room_client.connected and now - last_telemetry_sent >= 0.10:
             last_telemetry_sent = now
-            telemetry = {
-                str(slot): {
+            telemetry = {}
+            for slot in players:
+                st = lap_state[slot]
+                lap_label = f"FINISHED #{st['rank']}" if st["finished"] else f"LAP {st['lap']}/{TOTAL_LAPS}"
+                telemetry[str(slot)] = {
                     "speed": abs(int(cars[slot - 1].speed)),
-                    "lap": "LAP 1/3",
-                    "pos": f"P{slot}/4",
+                    "lap": lap_label,
+                    "pos": f"POS: {pos_map.get(slot, slot)}/{total_active}",
                 }
-                for slot in players
-            }
-            room_client.queue_telemetry(telemetry)
+            if telemetry != getattr(main, "_last_sent_telemetry", None):
+                main._last_sent_telemetry = telemetry
+                room_client.queue_telemetry(telemetry)
 
         screen.blit(background, (0, 0))
         screen.blit(track, (0, 0))
         if show_border:
             screen.blit(border_img, (0, 0))
 
-        for idx, car in enumerate(cars):
-            slot = idx + 1
-            if slot == 1 or slot in players:
-                car.draw(screen)
+        for slot in active_slots:
+            cars[slot - 1].draw(screen)
 
         if room_id:
             conn_label = "LIVE" if (room_client and room_client.connected) else "CONNECTING"
+            p1_st = lap_state[1]
+            p1_lap = f"FINISHED #{p1_st['rank']}" if p1_st["finished"] else f"LAP {p1_st['lap']}/{TOTAL_LAPS}"
             hud_text = (
                 f"ROOM: {room_id} ({conn_label})  |  PLAYERS: {len(players)}/4  |  "
-                f"JOIN: http://{local_ip}:8000  |  P1 Speed: {abs(int(cars[0].speed))}"
+                f"JOIN: http://{local_ip}:8000  |  {p1_lap}  |  Speed: {abs(int(cars[0].speed))}"
             )
         else:
-            status = " | BORDER HIT" if cars[0].colliding else ""
-            hud_text = f"OFFLINE SOLO  |  WASD: Drive  |  R: Reset  |  Speed: {abs(int(cars[0].speed))}{status}"
+            p1_st = lap_state[1]
+            p1_lap = f"FINISHED!" if p1_st["finished"] else f"LAP {p1_st['lap']}/{TOTAL_LAPS}"
+            hud_text = f"OFFLINE SOLO  |  {p1_lap}  |  WASD: Drive  |  R: Reset  |  Speed: {abs(int(cars[0].speed))}"
 
         hud_surf = font.render(hud_text, True, (245, 245, 245))
         hud_bg = pygame.Surface((hud_surf.get_width() + 16, hud_surf.get_height() + 8), pygame.SRCALPHA)
-        hud_bg.fill((0, 0, 0, 150))
+        hud_bg.fill((0, 0, 0, 165))
         screen.blit(hud_bg, (10, 10))
         screen.blit(hud_surf, (18, 14))
+
+        # Lobby / Ready banner on the Pygame page until race starts
+        if not race_started and room_id:
+            banner = pygame.Rect(WINDOW_WIDTH // 2 - 280, 56, 560, 150)
+            banner_surf = pygame.Surface((banner.width, banner.height), pygame.SRCALPHA)
+            banner_surf.fill((12, 18, 28, 215))
+            screen.blit(banner_surf, banner.topleft)
+            pygame.draw.rect(screen, (255, 70, 85), banner, width=2, border_radius=12)
+
+            b1 = title_font.render(f"ROOM ID: {room_id}", True, (255, 255, 255))
+            screen.blit(b1, (banner.centerx - b1.get_width() // 2, banner.top + 14))
+
+            b2 = font.render(f"Join at http://{local_ip}:8000  (3 Laps)", True, (185, 210, 235))
+            screen.blit(b2, (banner.centerx - b2.get_width() // 2, banner.top + 48))
+
+            ready_parts = []
+            for s in sorted(players.keys()):
+                p = players[s]
+                tag = "READY" if p.get("ready") else "WAIT"
+                ready_parts.append(f"P{s}({p['player_name'][:8]}): {tag}")
+            status_line = "  |  ".join(ready_parts) if ready_parts else "Waiting for players to join..."
+            b3 = font.render(status_line, True, (140, 235, 165) if ready_parts else (200, 200, 210))
+            screen.blit(b3, (banner.centerx - b3.get_width() // 2, banner.top + 80))
+
+            b4 = font.render("Tap READY & START RACE on controller (or press SPACE)", True, (255, 200, 120))
+            screen.blit(b4, (banner.centerx - b4.get_width() // 2, banner.top + 114))
+
+        # Winner banner when first car finishes 3 laps
+        if finish_order:
+            winner_slot = finish_order[0]
+            winner_name = players[winner_slot]["player_name"] if winner_slot in players else f"PLAYER {winner_slot}"
+            win_surf = title_font.render(f"WINNER: CAR #{winner_slot} ({winner_name}) - 3 LAPS! (R to Reset)", True, (255, 230, 100))
+            win_bg = pygame.Surface((win_surf.get_width() + 24, win_surf.get_height() + 14), pygame.SRCALPHA)
+            win_bg.fill((0, 0, 0, 190))
+            screen.blit(win_bg, (WINDOW_WIDTH // 2 - win_bg.get_width() // 2, WINDOW_HEIGHT - 60))
+            screen.blit(win_surf, (WINDOW_WIDTH // 2 - win_surf.get_width() // 2, WINDOW_HEIGHT - 53))
 
         pygame.display.flip()
 

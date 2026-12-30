@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -38,6 +39,7 @@ class Player:
     slot: int
     color: str
     asset: str
+    ready: bool = False
     websocket: Optional[WebSocket] = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -47,6 +49,7 @@ class Player:
             "slot": self.slot,
             "color": self.color,
             "asset": self.asset,
+            "ready": self.ready,
             "connected": self.websocket is not None,
         }
 
@@ -56,6 +59,7 @@ class Room:
     room_id: str
     players: dict[str, Player] = field(default_factory=dict)
     host_ws: Optional[WebSocket] = None
+    race_started: bool = False
 
     def next_available_slot(self) -> Optional[dict[str, Any]]:
         used_slots = {p.slot for p in self.players.values()}
@@ -72,6 +76,7 @@ class Room:
             "player_count": len(self.players),
             "is_full": len(self.players) >= MAX_PLAYERS,
             "host_connected": self.host_ws is not None,
+            "race_started": self.race_started,
             "players": [p.to_dict() for p in ordered],
         }
 
@@ -138,11 +143,20 @@ class RoomManager:
         return room.players.pop(player_id, None)
 
 
+class CachedStaticFiles(StaticFiles):
+    async def get_response(self, path: str, scope: Any) -> Any:
+        response = await super().get_response(path, scope)
+        if response.status_code == 200:
+            response.headers["Cache-Control"] = "public, max-age=86400"
+        return response
+
+
 manager = RoomManager()
 app = FastAPI(title="Play and Fun Racing Backend", version="1.0.0")
+app.add_middleware(GZipMiddleware, minimum_size=500)
 
 if ASSETS_DIR.exists():
-    app.mount("/Assets", StaticFiles(directory=str(ASSETS_DIR)), name="Assets")
+    app.mount("/Assets", CachedStaticFiles(directory=str(ASSETS_DIR)), name="Assets")
 
 
 @app.get("/")
@@ -158,12 +172,20 @@ async def controller_page() -> FileResponse:
 
 @app.get("/controller.css")
 async def controller_css() -> FileResponse:
-    return FileResponse(BASE_DIR / "controller.css", media_type="text/css")
+    return FileResponse(
+        BASE_DIR / "controller.css",
+        media_type="text/css",
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
 
 
 @app.get("/controller.js")
 async def controller_js() -> FileResponse:
-    return FileResponse(BASE_DIR / "controller.js", media_type="application/javascript")
+    return FileResponse(
+        BASE_DIR / "controller.js",
+        media_type="application/javascript",
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
 
 
 @app.get("/api/health")
@@ -256,7 +278,8 @@ async def player_websocket(websocket: WebSocket, room_id: str, player_id: str) -
     try:
         while True:
             data = await websocket.receive_json()
-            if data.get("type") == "input" and room.host_ws is not None:
+            msg_type = data.get("type")
+            if msg_type == "input" and room.host_ws is not None:
                 controls = {
                     "left": bool(data.get("left", False)),
                     "right": bool(data.get("right", False)),
@@ -275,6 +298,45 @@ async def player_websocket(websocket: WebSocket, room_id: str, player_id: str) -
                     )
                 except Exception:
                     room.host_ws = None
+            elif msg_type == "ready":
+                player.ready = bool(data.get("ready", not player.ready))
+                if room.host_ws is not None:
+                    try:
+                        await room.host_ws.send_json(
+                            {
+                                "type": "player_ready",
+                                "slot": player.slot,
+                                "player_id": player.player_id,
+                                "ready": player.ready,
+                            }
+                        )
+                    except Exception:
+                        room.host_ws = None
+                for p in list(room.players.values()):
+                    if p.websocket is not None:
+                        try:
+                            await p.websocket.send_json({"type": "room_state", **room.to_dict()})
+                        except Exception:
+                            p.websocket = None
+            elif msg_type == "start_race":
+                room.race_started = True
+                if room.host_ws is not None:
+                    try:
+                        await room.host_ws.send_json(
+                            {
+                                "type": "start_race",
+                                "by_slot": player.slot,
+                                "player_id": player.player_id,
+                            }
+                        )
+                    except Exception:
+                        room.host_ws = None
+                for p in list(room.players.values()):
+                    if p.websocket is not None:
+                        try:
+                            await p.websocket.send_json({"type": "race_started", "by_slot": player.slot})
+                        except Exception:
+                            p.websocket = None
     except WebSocketDisconnect:
         removed = manager.remove_player(normalized, player_id)
         if removed is not None and room.host_ws is not None:
@@ -291,4 +353,4 @@ async def player_websocket(websocket: WebSocket, room_id: str, player_id: str) -
 
 
 if __name__ == "__main__":
-    uvicorn.run("server:app", host="0.0.0.0", port=8000, reload=False)
+    uvicorn.run("server:app", host="0.0.0.0", port=8000, reload=False, ws_per_message_deflate=False)

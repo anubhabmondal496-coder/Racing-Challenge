@@ -141,23 +141,48 @@
   }
 
   // Public helper for external WebSocket / telemetry updates
+  const lastTelemetry = { room: null, carLabel: null, carName: null, player: null, lap: null, pos: null, speed: null, connected: null, asset: null };
   window.ControllerHUD = {
     setTelemetry({ room, carLabel, carName, player, lap, pos, speed, connected, asset } = {}) {
-      if (room !== undefined) document.getElementById("hud-room").textContent = room;
-      if (carLabel !== undefined) document.getElementById("hud-car-label").textContent = carLabel;
-      if (carName !== undefined) document.getElementById("hud-car-name").textContent = carName;
-      if (player !== undefined) document.getElementById("hud-player").textContent = player;
-      if (lap !== undefined) document.getElementById("hud-lap").textContent = lap;
-      if (pos !== undefined) document.getElementById("hud-pos").textContent = pos;
-      if (asset !== undefined) {
+      if (room !== undefined && room !== lastTelemetry.room) {
+        lastTelemetry.room = room;
+        document.getElementById("hud-room").textContent = room;
+      }
+      if (carLabel !== undefined && carLabel !== lastTelemetry.carLabel) {
+        lastTelemetry.carLabel = carLabel;
+        document.getElementById("hud-car-label").textContent = carLabel;
+      }
+      if (carName !== undefined && carName !== lastTelemetry.carName) {
+        lastTelemetry.carName = carName;
+        document.getElementById("hud-car-name").textContent = carName;
+      }
+      if (player !== undefined && player !== lastTelemetry.player) {
+        lastTelemetry.player = player;
+        document.getElementById("hud-player").textContent = player;
+      }
+      if (lap !== undefined && lap !== lastTelemetry.lap) {
+        lastTelemetry.lap = lap;
+        document.getElementById("hud-lap").textContent = lap;
+      }
+      if (pos !== undefined && pos !== lastTelemetry.pos) {
+        lastTelemetry.pos = pos;
+        document.getElementById("hud-pos").textContent = pos;
+      }
+      if (asset !== undefined && asset !== lastTelemetry.asset) {
+        lastTelemetry.asset = asset;
         const icon = document.getElementById("hud-car-icon");
         if (icon) icon.src = asset;
       }
       if (speed !== undefined) {
-        state.speed = Number(speed) || 0;
-        speedEl.textContent = String(Math.round(state.speed));
+        const roundedSpeed = Math.round(Number(speed) || 0);
+        state.speed = roundedSpeed;
+        if (roundedSpeed !== lastTelemetry.speed) {
+          lastTelemetry.speed = roundedSpeed;
+          speedEl.textContent = String(roundedSpeed);
+        }
       }
-      if (connected !== undefined) {
+      if (connected !== undefined && connected !== lastTelemetry.connected) {
+        lastTelemetry.connected = connected;
         const pill = document.getElementById("hud-connection");
         pill.classList.toggle("disconnected", !connected);
         pill.querySelector(".connection-text").textContent = connected ? "CONNECTED" : "DISCONNECTED";
@@ -179,6 +204,54 @@
 
   let socket = null;
   let serverTelemetryActive = false;
+  let isReady = false;
+  let raceStarted = false;
+
+  const readyBtn = document.getElementById("btn-ready");
+  const readyText = document.getElementById("hud-ready-text");
+  const startBtn = document.getElementById("btn-start");
+
+  function syncLobbyButtons() {
+    if (readyBtn) {
+      readyBtn.classList.toggle("is-ready", isReady);
+      readyBtn.setAttribute("aria-pressed", String(isReady));
+    }
+    if (readyText) {
+      readyText.textContent = isReady ? "READY ✓" : "READY";
+    }
+    if (startBtn) {
+      startBtn.disabled = raceStarted;
+      startBtn.textContent = raceStarted ? "RACING" : "START RACE";
+    }
+  }
+
+  if (readyBtn) {
+    readyBtn.addEventListener("click", () => {
+      if (raceStarted) return;
+      isReady = !isReady;
+      syncLobbyButtons();
+      if (socket && socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ type: "ready", ready: isReady }));
+      }
+    });
+  }
+
+  if (startBtn) {
+    startBtn.addEventListener("click", () => {
+      if (raceStarted) return;
+      if (!isReady) {
+        isReady = true;
+      }
+      raceStarted = true;
+      syncLobbyButtons();
+      if (socket && socket.readyState === WebSocket.OPEN) {
+        socket.send(JSON.stringify({ type: "ready", ready: true }));
+        socket.send(JSON.stringify({ type: "start_race" }));
+      }
+    });
+  }
+
+  syncLobbyButtons();
 
   if (roomId && playerId) {
     window.ControllerHUD.setTelemetry({
@@ -211,6 +284,8 @@
       try {
         const msg = JSON.parse(event.data);
         if (msg.type === "welcome") {
+          isReady = Boolean(msg.ready);
+          syncLobbyButtons();
           window.ControllerHUD.setTelemetry({
             room: msg.room_id,
             player: msg.player_name,
@@ -219,6 +294,14 @@
             asset: msg.asset,
             connected: true,
           });
+        } else if (msg.type === "room_state") {
+          raceStarted = Boolean(msg.race_started);
+          const me = (msg.players || []).find((p) => p.player_id === playerId);
+          if (me) isReady = Boolean(me.ready);
+          syncLobbyButtons();
+        } else if (msg.type === "race_started") {
+          raceStarted = true;
+          syncLobbyButtons();
         } else if (msg.type === "telemetry") {
           serverTelemetryActive = true;
           window.ControllerHUD.setTelemetry({
@@ -255,14 +338,5 @@
   emitInput();
   if (!roomId || !playerId) {
     requestAnimationFrame(tick);
-  } else {
-    function telemetryTick(now) {
-      if (!serverTelemetryActive) {
-        tick(now);
-      } else {
-        requestAnimationFrame(telemetryTick);
-      }
-    }
-    requestAnimationFrame(telemetryTick);
   }
 })();

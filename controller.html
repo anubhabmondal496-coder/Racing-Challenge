@@ -6,7 +6,7 @@
   <title>Mobile Racing Controller HUD</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Anton&family=Inter:wght@500;600;700;800&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Anton&family=Inter:wght@500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <link rel="stylesheet" href="controller.css" />
 </head>
 <body>
@@ -37,11 +37,14 @@
           <img src="Assets/red_car.png" alt="Car 1" class="car-icon" id="hud-car-icon" />
           <div class="car-meta">
             <div class="car-name" id="hud-car-name">CAR 1</div>
-            <div class="car-ready" id="hud-ready">
-              <svg viewBox="0 0 16 16" class="check-icon" aria-hidden="true">
-                <path d="M13.5 4.2L6.4 11.3 2.5 7.4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
-              </svg>
-              <span>READY</span>
+            <div class="lobby-actions">
+              <button type="button" class="ready-btn" id="btn-ready" aria-pressed="false">
+                <svg viewBox="0 0 16 16" class="check-icon" aria-hidden="true">
+                  <path d="M13.5 4.2L6.4 11.3 2.5 7.4" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <span id="hud-ready-text">READY</span>
+              </button>
+              <button type="button" class="start-btn" id="btn-start">START RACE</button>
             </div>
           </div>
         </div>
