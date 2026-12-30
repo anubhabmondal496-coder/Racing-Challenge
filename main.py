@@ -36,7 +36,7 @@ CAR_ASSETS = [
     "yellow_car.png",
 ]
 BACKEND_HTTP = "https://racing-challenge.onrender.com"
-BACKEND_WS = "ws://racing-challenge.onrender.com"
+BACKEND_WS = "wss://racing-challenge.onrender.com"
 
 MAX_SPEED = 200.0
 MAX_REVERSE_SPEED = -750.0
